@@ -7,11 +7,14 @@ import java.util.UUID;
 
 import org.bukkit.Bukkit;
 import org.bukkit.Material;
+import org.bukkit.NamespacedKey;
 import org.bukkit.entity.Player;
 import org.bukkit.inventory.Inventory;
 import org.bukkit.inventory.ItemStack;
 import org.bukkit.inventory.meta.BlockStateMeta;
 import org.bukkit.inventory.meta.BookMeta;
+import org.bukkit.inventory.meta.ItemMeta;
+import org.bukkit.persistence.PersistentDataType;
 import org.bukkit.scheduler.BukkitTask;
 import org.bukkit.block.ShulkerBox;
 
@@ -27,6 +30,9 @@ public class NBTDataTest implements Test {
     private int charsPerPage;
     private int nestingDepth;
     private int itemsPerTick;
+
+    // marks items handed out by this test, so cleanup leaves players' own items alone
+    private final NamespacedKey testItemKey = new NamespacedKey(Stress.get(), "nbt-data-item");
 
     private BukkitTask task;
     private final List<UUID> trackedPlayers = new ArrayList<>();
@@ -51,6 +57,8 @@ public class NBTDataTest implements Test {
                             ? buildMassiveBook()
                             : buildNestedShulker(nestingDepth);
 
+                    markTestItem(item);
+
                     if (player.getInventory().firstEmpty() != -1)
                         player.getInventory().addItem(item);
                 }
@@ -63,17 +71,16 @@ public class NBTDataTest implements Test {
         if (task != null)
             task.cancel();
 
-        Bukkit.getScheduler().runTask(Stress.get(), () -> {
-            for (UUID id : trackedPlayers) {
-                Player player = Bukkit.getPlayer(id);
-                if (player == null)
-                    continue;
+        // stop() always runs on the main thread, and tasks can't be scheduled while the plugin is disabling
+        for (UUID id : trackedPlayers) {
+            Player player = Bukkit.getPlayer(id);
+            if (player == null)
+                continue;
 
-                removeTrackedItems(player.getInventory());
-                player.updateInventory();
-            }
-            trackedPlayers.clear();
-        });
+            removeTrackedItems(player.getInventory());
+            player.updateInventory();
+        }
+        trackedPlayers.clear();
     }
 
     @Override
@@ -130,8 +137,14 @@ public class NBTDataTest implements Test {
         }
     }
 
+    private void markTestItem(ItemStack item) {
+        ItemMeta meta = item.getItemMeta();
+        meta.getPersistentDataContainer().set(testItemKey, PersistentDataType.BYTE, (byte) 1);
+        item.setItemMeta(meta);
+    }
+
     private boolean isTrackedItem(ItemStack item) {
-        return item.getType() == Material.WRITTEN_BOOK
-                || item.getType() == Material.SHULKER_BOX;
+        return item.hasItemMeta()
+                && item.getItemMeta().getPersistentDataContainer().has(testItemKey, PersistentDataType.BYTE);
     }
 }
